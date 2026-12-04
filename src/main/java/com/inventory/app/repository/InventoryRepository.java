@@ -262,21 +262,22 @@ public class InventoryRepository {
             try(PreparedStatement ps=c.prepareStatement("DELETE FROM items WHERE id=? AND business_id=?")){ps.setInt(1,id);ps.setInt(2,businessId);ps.executeUpdate();}c.commit();return true;
         }catch(SQLException|RuntimeException e){c.rollback();throw e;}}
     }
-    public Item recordMovement(int businessId,int itemId,String type,int amount,String note,int actor) throws SQLException {
+    public Item recordMovement(int businessId,int itemId,String type,int amount,String note,String paymentMethod,String paymentReference,String personName,int actor) throws SQLException {
         try(Connection c=connect()){c.setAutoCommit(false);try {
             Integer current=null;try(PreparedStatement ps=c.prepareStatement("SELECT quantity FROM items WHERE id=? AND business_id=? FOR UPDATE")){ps.setInt(1,itemId);ps.setInt(2,businessId);try(ResultSet rs=ps.executeQuery()){if(rs.next())current=rs.getInt(1);}}
             if(current==null){c.rollback();return null;}if("OUT".equals(type)&&current<amount)throw new InsufficientStockException(current);
             String op="IN".equals(type)?"+":"-";try(PreparedStatement ps=c.prepareStatement("UPDATE items SET quantity=quantity "+op+" ?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND business_id=?")){ps.setInt(1,amount);ps.setInt(2,itemId);ps.setInt(3,businessId);ps.executeUpdate();}
-            try(PreparedStatement ps=c.prepareStatement("INSERT INTO stock_movements(business_id,item_id,performed_by,movement_type,quantity_change,note) VALUES (?,?,?,?,?,?)")){ps.setInt(1,businessId);ps.setInt(2,itemId);ps.setInt(3,actor);ps.setString(4,type);ps.setInt(5,amount);ps.setString(6,note);ps.executeUpdate();}
-            log(c,businessId,actor,"STOCK_"+type,"item",itemId,type+" quantity " + amount + (note==null?"":"; "+note));c.commit();return findItem(c,businessId,itemId);
+            try(PreparedStatement ps=c.prepareStatement("INSERT INTO stock_movements(business_id,item_id,performed_by,movement_type,quantity_change,note,payment_method,payment_reference,person_name) VALUES (?,?,?,?,?,?,?,?,?)")){ps.setInt(1,businessId);ps.setInt(2,itemId);ps.setInt(3,actor);ps.setString(4,type);ps.setInt(5,amount);ps.setString(6,note);ps.setString(7,paymentMethod);ps.setString(8,paymentReference);ps.setString(9,personName);ps.executeUpdate();}
+            String details=type+" quantity "+amount+(personName==null?"":"; person: "+personName)+(paymentMethod==null?"":"; payment: "+paymentMethod)+(paymentReference==null?"":"; reference: "+paymentReference)+(note==null?"":"; "+note);
+            log(c,businessId,actor,"STOCK_"+type,"item",itemId,details);c.commit();return findItem(c,businessId,itemId);
         }catch(SQLException|RuntimeException e){c.rollback();throw e;}}
     }
     public List<StockMovement> findMovements(int businessId,int limit) throws SQLException {
         return findMovements(businessId,limit,null);
     }
     public List<StockMovement> findMovements(int businessId,int limit,Integer performedBy) throws SQLException {
-        List<StockMovement> values=new ArrayList<>();String sql="SELECT m.id,m.item_id,i.sku,i.name item_name,m.movement_type,m.quantity_change,m.note,m.created_at FROM stock_movements m JOIN items i ON i.id=m.item_id AND i.business_id=m.business_id WHERE m.business_id=?"+(performedBy==null?"":" AND m.performed_by=?")+" ORDER BY m.created_at DESC,m.id DESC LIMIT ?";
-        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);int n=2;if(performedBy!=null)ps.setInt(n++,performedBy);ps.setInt(n,limit);try(ResultSet rs=ps.executeQuery()){while(rs.next())values.add(new StockMovement(rs.getInt("id"),rs.getInt("item_id"),rs.getString("sku"),rs.getString("item_name"),rs.getString("movement_type"),rs.getInt("quantity_change"),rs.getString("note"),local(rs,"created_at")));}}
+        List<StockMovement> values=new ArrayList<>();String sql="SELECT m.id,m.item_id,i.sku,i.name item_name,m.movement_type,m.quantity_change,m.note,m.payment_method,m.payment_reference,m.person_name,m.created_at FROM stock_movements m JOIN items i ON i.id=m.item_id AND i.business_id=m.business_id WHERE m.business_id=?"+(performedBy==null?"":" AND m.performed_by=?")+" ORDER BY m.created_at DESC,m.id DESC LIMIT ?";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);int n=2;if(performedBy!=null)ps.setInt(n++,performedBy);ps.setInt(n,limit);try(ResultSet rs=ps.executeQuery()){while(rs.next())values.add(new StockMovement(rs.getInt("id"),rs.getInt("item_id"),rs.getString("sku"),rs.getString("item_name"),rs.getString("movement_type"),rs.getInt("quantity_change"),rs.getString("note"),rs.getString("payment_method"),rs.getString("payment_reference"),rs.getString("person_name"),local(rs,"created_at")));}}
         return values;
     }
 

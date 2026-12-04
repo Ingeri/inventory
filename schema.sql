@@ -60,6 +60,9 @@ CREATE TABLE IF NOT EXISTS stock_movements (
     movement_type VARCHAR(10) NOT NULL CHECK (movement_type IN ('IN', 'OUT')),
     quantity_change INTEGER NOT NULL CHECK (quantity_change > 0),
     note VARCHAR(255),
+    payment_method VARCHAR(20) CHECK (payment_method IN ('CASH', 'CARD', 'MOBILE_MONEY', 'BANK_TRANSFER', 'OTHER') OR payment_method IS NULL),
+    payment_reference VARCHAR(80),
+    person_name VARCHAR(120),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -91,6 +94,9 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS business_id INTEGER REFERENCES busine
 ALTER TABLE items ADD COLUMN IF NOT EXISTS sku VARCHAR(50);
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS business_id INTEGER REFERENCES businesses(id) ON DELETE CASCADE;
 ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS performed_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(80);
+ALTER TABLE stock_movements ADD COLUMN IF NOT EXISTS person_name VARCHAR(120);
 UPDATE categories SET business_id = (SELECT id FROM businesses WHERE slug='default') WHERE business_id IS NULL;
 UPDATE suppliers SET business_id = (SELECT id FROM businesses WHERE slug='default') WHERE business_id IS NULL;
 UPDATE items SET business_id = (SELECT id FROM businesses WHERE slug='default') WHERE business_id IS NULL;
@@ -112,6 +118,12 @@ DO $$ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='items_business_sku_key') THEN
         ALTER TABLE items ADD CONSTRAINT items_business_sku_key UNIQUE (business_id, sku);
+    END IF;
+END $$;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='stock_movements_payment_method_check') THEN
+        ALTER TABLE stock_movements ADD CONSTRAINT stock_movements_payment_method_check
+            CHECK (payment_method IN ('CASH','CARD','MOBILE_MONEY','BANK_TRANSFER','OTHER') OR payment_method IS NULL);
     END IF;
 END $$;
 
