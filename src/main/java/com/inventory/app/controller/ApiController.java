@@ -34,6 +34,7 @@ public class ApiController implements HttpHandler {
             if(user==null){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,401,Map.of("error","Account or business is inactive"));return;}
             if(path.startsWith("/api/admin/")){requireRole(user,"SITE_ADMIN");admin(exchange,user,path,method);return;}
             if(path.startsWith("/api/business/")){requireRole(user,"BUSINESS_ADMIN");business(exchange,user,path,method);return;}
+            if(path.startsWith("/api/cashier/")){requireRole(user,"CASHIER");cashier(exchange,user,path,method);return;}
             inventory(exchange,user,path,method);
         }catch(BadRequest e){send(exchange,400,Map.of("error",e.getMessage()));}
         catch(Forbidden e){send(exchange,403,Map.of("error",e.getMessage()));}
@@ -81,21 +82,35 @@ public class ApiController implements HttpHandler {
         }
         if(p.length==8&&p[3].equals("businesses")&&p[5].equals("admins")&&p[7].equals("status")&&method.equals("PATCH")){int bid=id(p[4]),uid=id(p[6]);boolean active=requiredBoolean(body(x),"active");if(!repository.setUserActive(bid,uid,active,user.id(),"BUSINESS_ADMIN"))notFound(x,"Business administrator");else send(x,200,Map.of("active",active));return;}
         if(p.length==8&&p[3].equals("businesses")&&p[5].equals("admins")&&p[7].equals("reset-password")&&method.equals("POST")){int bid=id(p[4]),uid=id(p[6]);String password=strongPassword(body(x));if(!repository.resetUserPassword(bid,uid,password,user.id(),"BUSINESS_ADMIN"))notFound(x,"Business administrator");else send(x,200,Map.of("message","Password reset"));return;}
-        if(path.equals("/api/admin/login-history")&&method.equals("GET")){send(x,200,repository.loginHistory(null,limit(x)));return;}
-        if(path.equals("/api/admin/activity")&&method.equals("GET")){send(x,200,repository.activityLogs(null,limit(x)));return;}
+        if((path.equals("/api/admin/login-history")||path.equals("/api/admin/logins"))&&method.equals("GET")){send(x,200,repository.loginHistory(null,limit(x)));return;}
+        if((path.equals("/api/admin/activity")||path.equals("/api/admin/activities"))&&method.equals("GET")){send(x,200,repository.activityLogs(null,limit(x)));return;}
         send(x,404,Map.of("error","Admin route not found"));
     }
     private void business(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
         if(user.businessId()==null)throw new Forbidden("This account has no business workspace");int bid=user.businessId();String[] p=path.split("/");
+        if(path.equals("/api/business/overview")&&method.equals("GET")){send(x,200,repository.businessOverview(bid));return;}
+        if(path.equals("/api/business/reports/cashiers")&&method.equals("GET")){send(x,200,repository.cashierReport(bid));return;}
         if(path.equals("/api/business/cashiers")){
             if(method.equals("GET")){send(x,200,repository.cashiers(bid));return;}
             if(method.equals("POST")){JsonNode b=body(x);String handle=requiredText(b,"cashierUsername",80);if(!handle.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}"))throw new BadRequest("Cashier username must use letters, numbers, dots, underscores, or hyphens");send(x,201,repository.createCashier(bid,handle,requiredText(b,"fullName",120),strongPassword(b),user.id()));return;}
         }
         if(p.length==5&&p[3].equals("cashiers")&&p[4].matches("[0-9]+")){int uid=id(p[4]);if(method.equals("PATCH")){boolean active=requiredBoolean(body(x),"active");if(!repository.setUserActive(bid,uid,active,user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("active",active));return;}}
         if(p.length==6&&p[3].equals("cashiers")&&p[5].equals("reset-password")&&method.equals("POST")){int uid=id(p[4]);if(!repository.resetUserPassword(bid,uid,strongPassword(body(x)),user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("message","Password reset"));return;}
-        if(path.equals("/api/business/login-history")&&method.equals("GET")){send(x,200,repository.loginHistory(bid,limit(x)));return;}
-        if(path.equals("/api/business/activity")&&method.equals("GET")){send(x,200,repository.activityLogs(bid,limit(x)));return;}
+        if((path.equals("/api/business/login-history")||path.equals("/api/business/logins"))&&method.equals("GET")){send(x,200,repository.loginHistory(bid,limit(x)));return;}
+        if((path.equals("/api/business/activity")||path.equals("/api/business/audit"))&&method.equals("GET")){send(x,200,repository.activityLogs(bid,limit(x)));return;}
         send(x,404,Map.of("error","Business route not found"));
+    }
+    private void cashier(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
+        if(user.businessId()==null)throw new Forbidden("This account has no business workspace");
+        int bid=user.businessId(),uid=user.id();
+        if(path.equals("/api/cashier/overview")&&method.equals("GET")){send(x,200,repository.cashierOverview(bid,uid));return;}
+        if((path.equals("/api/cashier/movements")||path.equals("/api/cashier/summary"))&&method.equals("GET")){
+            if(path.endsWith("/summary"))send(x,200,repository.cashierSummary(bid,uid));
+            else send(x,200,repository.findMovements(bid,limit(x),uid));
+            return;
+        }
+        if(path.equals("/api/cashier/activity")&&method.equals("GET")){send(x,200,repository.cashierActivity(bid,uid,limit(x)));return;}
+        send(x,404,Map.of("error","Cashier route not found"));
     }
     private void inventory(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
         if(!user.role().equals("BUSINESS_ADMIN")&&!user.role().equals("CASHIER"))throw new Forbidden("This role cannot access business inventory");
@@ -116,12 +131,13 @@ public class ApiController implements HttpHandler {
             if(method.equals("GET")){send(x,200,repository.findItems(bid));return;}
             if(method.equals("POST")){requireAdmin(admin);JsonNode b=body(x);send(x,201,repository.createItem(bid,requiredText(b,"sku",50),requiredText(b,"name",120),optionalId(b,"categoryId"),optionalId(b,"supplierId"),integer(b,"quantity",0,0),integer(b,"reorderLevel",0,5),decimal(b,"price"),user.id()));return;}
         }
+        if(path.equals("/api/stock")&&method.equals("GET")){send(x,200,repository.findItems(bid));return;}
         String[] p=path.split("/");if(p.length==4&&p[1].equals("api")&&p[2].equals("items")){
             requireAdmin(admin);int iid=id(p[3]);if(method.equals("PUT")){JsonNode b=body(x);var item=repository.updateItem(bid,iid,requiredText(b,"sku",50),requiredText(b,"name",120),optionalId(b,"categoryId"),optionalId(b,"supplierId"),integer(b,"reorderLevel",0,5),decimal(b,"price"),user.id());if(item==null)notFound(x,"Item");else send(x,200,item);return;}
             if(method.equals("DELETE")){if(!repository.deleteItem(bid,iid,user.id()))notFound(x,"Item");else send(x,200,Map.of("message","Item deleted"));return;}
         }
         if(path.equals("/api/movements")){
-            if(method.equals("GET")){send(x,200,repository.findMovements(bid,limit(x)));return;}
+            if(method.equals("GET")){send(x,200,repository.findMovements(bid,limit(x),admin?null:user.id()));return;}
             if(method.equals("POST")){JsonNode b=body(x);int iid=positiveInteger(b,"itemId"),amount=integer(b,"quantityChange",1,-1);String type=requiredText(b,"movementType",10).toUpperCase(java.util.Locale.ROOT);if(!type.equals("IN")&&!type.equals("OUT"))throw new BadRequest("Movement type must be IN or OUT");var item=repository.recordMovement(bid,iid,type,amount,optionalText(b,"note",255),user.id());if(item==null)notFound(x,"Item");else send(x,201,Map.of("item",item,"message","Stock movement recorded"));return;}
         }
         throw new Forbidden("This role cannot access that route");

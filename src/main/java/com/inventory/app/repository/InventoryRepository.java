@@ -109,8 +109,28 @@ public class InventoryRepository {
 
     public Map<String,Object> overview() throws SQLException {
         Map<String,Object> result=new LinkedHashMap<>();
-        try(Connection c=connect(); Statement s=c.createStatement(); ResultSet rs=s.executeQuery("SELECT (SELECT COUNT(*) FROM businesses) businesses,(SELECT COUNT(*) FROM users WHERE is_active) active_users,(SELECT COUNT(*) FROM items) items")) { rs.next(); result.put("businesses",rs.getLong(1)); result.put("activeUsers",rs.getLong(2)); result.put("items",rs.getLong(3)); }
+        try(Connection c=connect(); Statement s=c.createStatement(); ResultSet rs=s.executeQuery("SELECT (SELECT COUNT(*) FROM businesses) businesses,(SELECT COUNT(*) FROM businesses WHERE is_active) active_businesses,(SELECT COUNT(*) FROM businesses WHERE NOT is_active) suspended_businesses,(SELECT COUNT(*) FROM users WHERE is_active) active_users,(SELECT COUNT(*) FROM users WHERE role='CASHIER') cashiers,(SELECT COUNT(*) FROM items) items")) { rs.next(); result.put("businesses",rs.getLong("businesses")); result.put("activeBusinesses",rs.getLong("active_businesses")); result.put("suspendedBusinesses",rs.getLong("suspended_businesses")); result.put("activeUsers",rs.getLong("active_users")); result.put("cashiers",rs.getLong("cashiers")); result.put("items",rs.getLong("items")); }
         return result;
+    }
+    public Map<String,Object> businessOverview(int businessId) throws SQLException {
+        String sql="SELECT COUNT(*) total_skus,COALESCE(SUM(quantity),0) stock_units,COUNT(*) FILTER (WHERE quantity<=reorder_level) low_stock,COALESCE(SUM(quantity*price),0) inventory_value,(SELECT COUNT(*) FROM users WHERE business_id=? AND role='CASHIER' AND is_active) active_cashiers FROM items WHERE business_id=?";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,businessId);try(ResultSet rs=ps.executeQuery()){rs.next();return row(rs);}}
+    }
+    public Map<String,Object> cashierOverview(int businessId,int userId) throws SQLException {
+        String sql="SELECT (SELECT COUNT(*) FROM stock_movements WHERE business_id=? AND performed_by=? AND created_at::date=CURRENT_DATE) today_movements,(SELECT COUNT(*) FROM items WHERE business_id=? AND quantity<=reorder_level) low_stock,(SELECT COUNT(*) FROM stock_movements WHERE business_id=? AND performed_by=?) personal_movements";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,userId);ps.setInt(3,businessId);ps.setInt(4,businessId);ps.setInt(5,userId);try(ResultSet rs=ps.executeQuery()){rs.next();return row(rs);}}
+    }
+    public Map<String,Object> cashierSummary(int businessId,int userId) throws SQLException {
+        String sql="SELECT COUNT(*) FILTER (WHERE movement_type='IN') movements_in,COUNT(*) FILTER (WHERE movement_type='OUT') movements_out,COALESCE(SUM(quantity_change) FILTER (WHERE movement_type='IN'),0) units_in,COALESCE(SUM(quantity_change) FILTER (WHERE movement_type='OUT'),0) units_out FROM stock_movements WHERE business_id=? AND performed_by=? AND created_at::date=CURRENT_DATE";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,userId);try(ResultSet rs=ps.executeQuery()){rs.next();return row(rs);}}
+    }
+    public List<Map<String,Object>> cashierActivity(int businessId,int userId,int limit) throws SQLException {
+        String sql="SELECT a.action,a.entity_type,a.entity_id,a.details,a.created_at FROM activity_logs a WHERE a.business_id=? AND a.user_id=? ORDER BY a.created_at DESC,a.id DESC LIMIT ?";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,userId);ps.setInt(3,limit);try(ResultSet rs=ps.executeQuery()){List<Map<String,Object>> rows=new ArrayList<>();while(rs.next())rows.add(row(rs));return rows;}}
+    }
+    public List<Map<String,Object>> cashierReport(int businessId) throws SQLException {
+        String sql="SELECT u.id user_id,u.full_name,u.login_identifier,COUNT(m.id) movement_count,COUNT(m.id) FILTER (WHERE m.movement_type='IN') movements_in,COUNT(m.id) FILTER (WHERE m.movement_type='OUT') movements_out,COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type='IN'),0) units_in,COALESCE(SUM(m.quantity_change) FILTER (WHERE m.movement_type='OUT'),0) units_out,MAX(m.created_at) last_activity,(SELECT COUNT(*) FROM activity_logs a WHERE a.business_id=? AND a.user_id=u.id) actions_performed,(SELECT a.action FROM activity_logs a WHERE a.business_id=? AND a.user_id=u.id ORDER BY a.created_at DESC,a.id DESC LIMIT 1) recent_action FROM users u LEFT JOIN stock_movements m ON m.performed_by=u.id AND m.business_id=u.business_id WHERE u.business_id=? AND u.role='CASHIER' GROUP BY u.id,u.full_name,u.login_identifier ORDER BY u.full_name";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,businessId);ps.setInt(3,businessId);try(ResultSet rs=ps.executeQuery()){List<Map<String,Object>> rows=new ArrayList<>();while(rs.next())rows.add(row(rs));return rows;}}
     }
     public List<Map<String,Object>> businesses() throws SQLException {
         return query("SELECT id,name,slug,is_active,created_at FROM businesses ORDER BY created_at DESC",null);
@@ -252,8 +272,11 @@ public class InventoryRepository {
         }catch(SQLException|RuntimeException e){c.rollback();throw e;}}
     }
     public List<StockMovement> findMovements(int businessId,int limit) throws SQLException {
-        List<StockMovement> values=new ArrayList<>();String sql="SELECT m.id,m.item_id,i.sku,i.name item_name,m.movement_type,m.quantity_change,m.note,m.created_at FROM stock_movements m JOIN items i ON i.id=m.item_id AND i.business_id=m.business_id WHERE m.business_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT ?";
-        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);ps.setInt(2,limit);try(ResultSet rs=ps.executeQuery()){while(rs.next())values.add(new StockMovement(rs.getInt("id"),rs.getInt("item_id"),rs.getString("sku"),rs.getString("item_name"),rs.getString("movement_type"),rs.getInt("quantity_change"),rs.getString("note"),local(rs,"created_at")));}}
+        return findMovements(businessId,limit,null);
+    }
+    public List<StockMovement> findMovements(int businessId,int limit,Integer performedBy) throws SQLException {
+        List<StockMovement> values=new ArrayList<>();String sql="SELECT m.id,m.item_id,i.sku,i.name item_name,m.movement_type,m.quantity_change,m.note,m.created_at FROM stock_movements m JOIN items i ON i.id=m.item_id AND i.business_id=m.business_id WHERE m.business_id=?"+(performedBy==null?"":" AND m.performed_by=?")+" ORDER BY m.created_at DESC,m.id DESC LIMIT ?";
+        try(Connection c=connect();PreparedStatement ps=c.prepareStatement(sql)){ps.setInt(1,businessId);int n=2;if(performedBy!=null)ps.setInt(n++,performedBy);ps.setInt(n,limit);try(ResultSet rs=ps.executeQuery()){while(rs.next())values.add(new StockMovement(rs.getInt("id"),rs.getInt("item_id"),rs.getString("sku"),rs.getString("item_name"),rs.getString("movement_type"),rs.getInt("quantity_change"),rs.getString("note"),local(rs,"created_at")));}}
         return values;
     }
 

@@ -25,7 +25,7 @@ public class Main {
         if(args.length>0 && "--reset-site-admin".equals(args[0])){repository.resetSiteAdminCredentials();return;}
         repository.ensureSiteAdmin();
         int port = Integer.parseInt(envOrDefault("PORT", "8080"));
-        SessionManager sessions = new SessionManager();
+        SessionManager sessions = new SessionManager(System.getenv("SESSION_SECRET"));
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
         server.createContext("/api/", new ApiController(repository, mapper, sessions));
         server.createContext("/", Main::serveStatic);

@@ -34,4 +34,4 @@ To completely reset a **local database**, first back up any data you need. Then,
 
 ## Render
 
-Apply `schema.sql` to the Render PostgreSQL database, configure `DATABASE_URL`, `SITE_ADMIN_USER`, and `SITE_ADMIN_PASSWORD` in the web service environment, then deploy the Docker service. Render supplies `PORT` automatically.
+Apply `schema.sql` to the Render PostgreSQL database, configure `DATABASE_URL`, `SESSION_SECRET`, `SITE_ADMIN_USER`, and `SITE_ADMIN_PASSWORD` in the web service environment, then deploy the Docker service. Render supplies `PORT` automatically.
