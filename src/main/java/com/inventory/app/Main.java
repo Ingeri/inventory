@@ -2,14 +2,12 @@ package com.inventory.app;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inventory.app.config.DbConfig;
-import com.inventory.app.controller.ItemController;
-import com.inventory.app.repository.ItemRepository;
+import com.inventory.app.controller.ApiController;
+import com.inventory.app.repository.InventoryRepository;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
@@ -20,7 +18,7 @@ public class Main {
         DbConfig db = new DbConfig();
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
-        server.createContext("/api/items", new ItemController(new ItemRepository(db), mapper));
+        server.createContext("/api/", new ApiController(new InventoryRepository(db), mapper));
         server.createContext("/", Main::serveStatic);
         server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
         server.start();
