@@ -12,18 +12,20 @@ if ! command -v mvn >/dev/null 2>&1; then
   exit 1
 fi
 
-# Load local database settings. An explicit PORT passed on the command line
-# takes priority, so another port can be used if 8080 is already occupied.
-PORT_OVERRIDE="${PORT-}"
+# Load local database settings. .env wins over a stale PORT inherited from
+# another shell process; use --port to choose a one-run override.
 if [[ -f .env ]]; then
   set -a
   # shellcheck disable=SC1091
   source .env
   set +a
 fi
-if [[ -n "$PORT_OVERRIDE" ]]; then export PORT="$PORT_OVERRIDE"; fi
+if [[ "${1-}" == "--port" ]]; then
+  if [[ -z "${2-}" ]]; then echo "Usage: ./run.sh [--port PORT]" >&2; exit 2; fi
+  PORT="$2"
+fi
 
-PORT="${PORT:-8080}"
+PORT="${PORT:-8081}"
 echo "Building inventory-app..."
 mvn -B clean package -DskipTests
 echo "Starting at http://localhost:${PORT}/inventory"

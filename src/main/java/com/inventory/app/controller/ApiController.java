@@ -25,6 +25,7 @@ public class ApiController implements HttpHandler {
         try{
             String path=exchange.getRequestURI().getPath(),method=exchange.getRequestMethod();
             if(path.equals("/api/auth/login")&&method.equals("POST")){login(exchange);return;}
+            if(path.equals("/api/auth/signup")&&method.equals("POST")){signup(exchange);return;}
             if(path.equals("/api/auth/logout")&&method.equals("POST")){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,200,Map.of("message","Signed out"));return;}
             Principal session=sessions.get(exchange);
             if(path.equals("/api/auth/me")&&method.equals("GET")){if(session==null){send(exchange,401,Map.of("error","Sign in required"));return;}Principal current=repository.activePrincipal(session.id());if(current==null){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,401,Map.of("error","Account is inactive"));return;}send(exchange,200,current);return;}
@@ -39,7 +40,7 @@ public class ApiController implements HttpHandler {
         catch(NotFoundException e){send(exchange,404,Map.of("error",e.getMessage()));}
         catch(InsufficientStockException e){send(exchange,400,Map.of("error",e.getMessage(),"available",e.getAvailable()));}
         catch(JsonProcessingException e){send(exchange,400,Map.of("error","Request body must contain valid JSON"));}
-        catch(SQLException e){String state=e.getSQLState();if("23505".equals(state))send(exchange,400,Map.of("error","A business, login, SKU, or category name already exists"));else if("23503".equals(state))send(exchange,400,Map.of("error","A referenced record does not exist"));else if("23514".equals(state))send(exchange,400,Map.of("error","Submitted values violate an inventory rule"));else{e.printStackTrace(System.err);send(exchange,500,Map.of("error","Database error"));}}
+        catch(SQLException e){String state=e.getSQLState();if("23505".equals(state)&&exchange.getRequestURI().getPath().equals("/api/auth/signup"))send(exchange,400,Map.of("error","That business URL or admin login is already in use. Choose a different one."));else if("23505".equals(state))send(exchange,400,Map.of("error","A business, login, SKU, or category name already exists"));else if("23503".equals(state))send(exchange,400,Map.of("error","A referenced record does not exist"));else if("23514".equals(state))send(exchange,400,Map.of("error","Submitted values violate an inventory rule"));else{e.printStackTrace(System.err);send(exchange,500,Map.of("error","Database error"));}}
         catch(Exception e){e.printStackTrace(System.err);send(exchange,500,Map.of("error","Server error"));}
         finally{exchange.close();}
     }
@@ -48,8 +49,23 @@ public class ApiController implements HttpHandler {
         JsonNode body=body(x);String identifier=requiredText(body,"identifier",150),password=requiredText(body,"password",500);
         String forwarded=x.getRequestHeaders().getFirst("X-Forwarded-For");String ip=forwarded==null?x.getRemoteAddress().getAddress().getHostAddress():forwarded.split(",")[0].trim();
         Principal principal=repository.authenticate(identifier,password,ip,x.getRequestHeaders().getFirst("User-Agent"));
-        if(principal==null){send(x,401,Map.of("error","Login failed. Check your sign-in and password, and make sure the account is active."));return;}
+        if(principal==null){send(x,401,Map.of("error","Sign-in failed. Check your login ID and password, or ask an administrator to confirm the account is active."));return;}
         sessions.setCookie(x,sessions.create(principal));send(x,200,principal);
+    }
+    private void signup(HttpExchange x)throws IOException,SQLException{
+        JsonNode b=body(x);
+        String businessName=requiredText(b,"businessName",120);
+        String slug=requiredText(b,"businessSlug",60).toLowerCase(java.util.Locale.ROOT);
+        if(!slug.matches("[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?"))throw new BadRequest("Business URL must use lowercase letters, numbers, and interior hyphens");
+        String fullName=requiredText(b,"fullName",120);
+        String identifier=requiredText(b,"identifier",150).toLowerCase(java.util.Locale.ROOT);
+        String password=strongPassword(b);
+        if(identifier.contains("@")&&!identifier.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))throw new BadRequest("Enter a valid email address or use a username without @");
+        String username=identifier.contains("@")?identifier.substring(0,identifier.indexOf('@')):identifier;
+        if(username.length()>80)throw new BadRequest("The username portion of the login must be at most 80 characters");
+        Map<String,Object> user=repository.signupBusinessAdmin(businessName,slug,fullName,username,identifier,password);
+        Principal principal=new Principal(((Number)user.get("id")).intValue(),((Number)user.get("business_id")).intValue(),"BUSINESS_ADMIN",(String)user.get("username"),(String)user.get("login_identifier"),(String)user.get("full_name"),(String)user.get("business_name"),(String)user.get("business_slug"));
+        sessions.setCookie(x,sessions.create(principal));send(x,201,principal);
     }
     private void admin(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
         if(path.equals("/api/admin/overview")&&method.equals("GET")){send(x,200,repository.overview());return;}
@@ -73,7 +89,7 @@ public class ApiController implements HttpHandler {
         if(user.businessId()==null)throw new Forbidden("This account has no business workspace");int bid=user.businessId();String[] p=path.split("/");
         if(path.equals("/api/business/cashiers")){
             if(method.equals("GET")){send(x,200,repository.cashiers(bid));return;}
-            if(method.equals("POST")){JsonNode b=body(x);send(x,201,repository.createCashier(bid,requiredText(b,"cashierUsername",80),requiredText(b,"fullName",120),strongPassword(b),user.id()));return;}
+            if(method.equals("POST")){JsonNode b=body(x);String handle=requiredText(b,"cashierUsername",80);if(!handle.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}"))throw new BadRequest("Cashier username must use letters, numbers, dots, underscores, or hyphens");send(x,201,repository.createCashier(bid,handle,requiredText(b,"fullName",120),strongPassword(b),user.id()));return;}
         }
         if(p.length==5&&p[3].equals("cashiers")&&p[4].matches("[0-9]+")){int uid=id(p[4]);if(method.equals("PATCH")){boolean active=requiredBoolean(body(x),"active");if(!repository.setUserActive(bid,uid,active,user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("active",active));return;}}
         if(p.length==6&&p[3].equals("cashiers")&&p[5].equals("reset-password")&&method.equals("POST")){int uid=id(p[4]);if(!repository.resetUserPassword(bid,uid,strongPassword(body(x)),user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("message","Password reset"));return;}

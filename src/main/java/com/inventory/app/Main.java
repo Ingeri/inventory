@@ -19,11 +19,12 @@ public class Main {
             Map.entry(".png", "image/png"), Map.entry(".ico", "image/x-icon"),
             Map.entry(".webmanifest", "application/manifest+json"), Map.entry(".json", "application/manifest+json"));
     public static void main(String[] args) throws Exception {
-        int port = Integer.parseInt(envOrDefault("PORT", "8080"));
         DbConfig db = new DbConfig();
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
         InventoryRepository repository = new InventoryRepository(db);
+        if(args.length>0 && "--reset-site-admin".equals(args[0])){repository.resetSiteAdminCredentials();return;}
         repository.ensureSiteAdmin();
+        int port = Integer.parseInt(envOrDefault("PORT", "8080"));
         SessionManager sessions = new SessionManager();
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
         server.createContext("/api/", new ApiController(repository, mapper, sessions));
@@ -38,6 +39,12 @@ public class Main {
         }
         String requestPath = exchange.getRequestURI().getPath();
         if (requestPath.equals("/") || requestPath.equals("/inventory") || requestPath.equals("/inventory/")) {
+            requestPath = "/index.html";
+        } else if (requestPath.matches("/inventory/about/?")) {
+            requestPath = "/about.html";
+        } else if (requestPath.matches("/inventory/contact/?")) {
+            requestPath = "/contact.html";
+        } else if (requestPath.matches("/inventory/(admin|business|cashier)/?")) {
             requestPath = "/index.html";
         } else if (requestPath.startsWith("/inventory/")) {
             requestPath = requestPath.substring("/inventory".length());

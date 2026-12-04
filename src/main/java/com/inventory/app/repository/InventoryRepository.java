@@ -29,18 +29,38 @@ public class InventoryRepository {
             rs.next(); if (rs.getInt(1) > 0) return;
         }
         String identifier = env("SITE_ADMIN_USER", "admin@platform.local").trim().toLowerCase(java.util.Locale.ROOT);
+        String username = identifier.contains("@") ? identifier.substring(0,identifier.indexOf('@')) : identifier;
         String password = System.getenv("SITE_ADMIN_PASSWORD");
         boolean generated = password == null || password.isBlank();
         if (generated) password = PasswordHasher.randomPassword();
-        if(identifier.length()>150)throw new IllegalStateException("SITE_ADMIN_USER must be at most 150 characters");
+        if(identifier.length()>150 || username.length()>80)throw new IllegalStateException("SITE_ADMIN_USER must have a login identifier of at most 150 characters and a username portion of at most 80 characters");
         if(password.length()<12)throw new IllegalStateException("SITE_ADMIN_PASSWORD must contain at least 12 characters");
         String hash = PasswordHasher.hash(password);
         try (Connection c = connect(); PreparedStatement ps = c.prepareStatement("INSERT INTO users(business_id,role,username,login_identifier,full_name,password_hash) SELECT NULL,'SITE_ADMIN',?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM users WHERE role='SITE_ADMIN')")) {
-            ps.setString(1, identifier); ps.setString(2, identifier); ps.setString(3, "Platform Administrator"); ps.setString(4, hash);
+            ps.setString(1, username); ps.setString(2, identifier); ps.setString(3, "Platform Administrator"); ps.setString(4, hash);
             if (ps.executeUpdate() > 0) {
                 if (generated) System.out.println("Initial SITE_ADMIN login: " + identifier + " / " + password + " (set SITE_ADMIN_PASSWORD to choose your own)");
                 else System.out.println("Initial SITE_ADMIN account created for " + identifier);
             }
+        }
+    }
+    public void resetSiteAdminCredentials() throws SQLException {
+        String identifier=env("SITE_ADMIN_USER","admin@platform.local").trim().toLowerCase(java.util.Locale.ROOT);
+        String username=identifier.contains("@")?identifier.substring(0,identifier.indexOf('@')):identifier;
+        String password=System.getenv("SITE_ADMIN_PASSWORD");
+        if(password==null||password.length()<12)throw new IllegalStateException("Set SITE_ADMIN_PASSWORD in .env to a unique password with at least 12 characters before running the reset command");
+        if(identifier.length()>150||username.length()>80)throw new IllegalStateException("SITE_ADMIN_USER is too long");
+        try(Connection c=connect()){
+            c.setAutoCommit(false);
+            try{
+                Integer id=null;
+                try(PreparedStatement ps=c.prepareStatement("SELECT id FROM users WHERE role='SITE_ADMIN' ORDER BY id LIMIT 1 FOR UPDATE");ResultSet rs=ps.executeQuery()){if(rs.next())id=rs.getInt(1);}
+                if(id==null){try(PreparedStatement ps=c.prepareStatement("INSERT INTO users(business_id,role,username,login_identifier,full_name,password_hash) VALUES (NULL,'SITE_ADMIN',?,?,'Platform Administrator',?) RETURNING id")){ps.setString(1,username);ps.setString(2,identifier);ps.setString(3,PasswordHasher.hash(password));try(ResultSet rs=ps.executeQuery()){rs.next();id=rs.getInt(1);}}}
+                else try(PreparedStatement ps=c.prepareStatement("UPDATE users SET username=?,login_identifier=?,password_hash=?,is_active=TRUE WHERE id=?")){ps.setString(1,username);ps.setString(2,identifier);ps.setString(3,PasswordHasher.hash(password));ps.setInt(4,id);ps.executeUpdate();}
+                log(c,null,id,"RESET_SITE_ADMIN_CREDENTIALS","user",id,"Site administrator credentials reset from server environment");
+                c.commit();
+                System.out.println("Site administrator credentials reset for " + identifier);
+            }catch(SQLException|RuntimeException e){c.rollback();throw e;}
         }
     }
     public Principal authenticate(String identifier, String password, String ip, String userAgent) throws SQLException {
@@ -101,6 +121,20 @@ public class InventoryRepository {
             try(PreparedStatement ps=c.prepareStatement("INSERT INTO businesses(name,slug) VALUES (?,?) RETURNING id")) { ps.setString(1,name);ps.setString(2,slug);try(ResultSet rs=ps.executeQuery()){rs.next();id=rs.getInt(1);} }
             log(c,null,actor,"CREATE_BUSINESS","business",id,"Created business " + name);
             return one(c,"SELECT id,name,slug,is_active,created_at FROM businesses WHERE id=?",id);
+        }
+    }
+    public Map<String,Object> signupBusinessAdmin(String businessName,String slug,String fullName,String username,String identifier,String password) throws SQLException {
+        try(Connection c=connect()){
+            c.setAutoCommit(false);
+            try{
+                int businessId;
+                try(PreparedStatement ps=c.prepareStatement("INSERT INTO businesses(name,slug) VALUES (?,?) RETURNING id")){ps.setString(1,businessName);ps.setString(2,slug);try(ResultSet rs=ps.executeQuery()){rs.next();businessId=rs.getInt(1);}}
+                int userId;
+                try(PreparedStatement ps=c.prepareStatement("INSERT INTO users(business_id,role,username,login_identifier,full_name,password_hash) VALUES (?,'BUSINESS_ADMIN',?,?,?,?) RETURNING id")){ps.setInt(1,businessId);ps.setString(2,username);ps.setString(3,identifier);ps.setString(4,fullName);ps.setString(5,PasswordHasher.hash(password));try(ResultSet rs=ps.executeQuery()){rs.next();userId=rs.getInt(1);}}
+                log(c,businessId,userId,"SIGNUP_BUSINESS","business",businessId,"Business workspace created through public signup");
+                c.commit();
+                return one(c,"SELECT u.id,u.business_id,u.role,u.username,u.login_identifier,u.full_name,u.is_active,b.name business_name,b.slug business_slug,b.is_active business_active FROM users u JOIN businesses b ON b.id=u.business_id WHERE u.id=?",userId);
+            }catch(SQLException|RuntimeException e){c.rollback();throw e;}
         }
     }
     public boolean setBusinessActive(int businessId,boolean active,int actor) throws SQLException {

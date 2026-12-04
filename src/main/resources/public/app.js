@@ -11,12 +11,11 @@ function esc(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;'
 function date(value,time=false){if(!value)return'—';const d=new Date(value);if(Number.isNaN(d.getTime()))return'—';return new Intl.DateTimeFormat(undefined,time?{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}:{month:'short',day:'numeric',year:'numeric'}).format(d);}
 function money(value){return new Intl.NumberFormat(undefined,{style:'currency',currency:'USD'}).format(Number(value||0));}
 function tell(text,error=false){const box=$('#notice');box.textContent=text;box.classList.toggle('error',error);clearTimeout(noticeTimer);if(text)noticeTimer=setTimeout(()=>{box.textContent='';box.classList.remove('error');},5000);}
-function loginMessage(text){$('#login-message').textContent=text||'';}
 function statusBadge(active){return `<span class="status ${active?'on':'off'}">${active?'Active':'Inactive'}</span>`;}
 function emptyRow(colspan,text='Nothing to show yet.'){return `<tr><td class="empty" colspan="${colspan}">${esc(text)}</td></tr>`;}
 
 function showDashboard(user){
-  state.user=user;$('#login-screen').hidden=true;$('#dashboard').hidden=false;
+  state.user=user;$('#landing').hidden=true;$('#dashboard').hidden=false;
   const roleLabel={SITE_ADMIN:'Site administrator',BUSINESS_ADMIN:'Business administrator',CASHIER:'Cashier / stock manager'}[user.role];
   $('#profile-name').textContent=user.fullName;$('#profile-role').textContent=roleLabel;
   $('#workspace-name').textContent=user.role==='SITE_ADMIN'?'Platform admin':user.businessName;
@@ -40,9 +39,8 @@ function renderNavigation(){
   }));
 }
 
-async function trySession(){try{const user=await api('/api/auth/me');showDashboard(user);}catch{$('#dashboard').hidden=true;$('#login-screen').hidden=false;}}
-$('#login-form').addEventListener('submit',async e=>{e.preventDefault();const data=new FormData(e.currentTarget),button=e.currentTarget.querySelector('button');button.disabled=true;loginMessage('');try{const user=await api('/api/auth/login',{method:'POST',body:JSON.stringify({identifier:data.get('identifier').trim(),password:data.get('password')})});e.currentTarget.reset();showDashboard(user);}catch(error){loginMessage(error.message);}finally{button.disabled=false;}});
-$('#logout').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST'});}finally{state.user=null;$('#dashboard').hidden=true;$('#login-screen').hidden=false;loginMessage('You have signed out.');}});
+async function trySession(){try{const user=await api('/api/auth/me');showDashboard(user);}catch{$('#dashboard').hidden=true;$('#landing').hidden=false;}}
+$('#logout').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST'});}finally{state.user=null;$('#dashboard').hidden=true;$('#landing').hidden=false;window.scrollTo({top:0,behavior:'smooth'});}});
 
 async function loadSite(){try{
   const [overview,businesses,logins,activity]=await Promise.all([api('/api/admin/overview'),api('/api/admin/businesses'),api('/api/admin/login-history?limit=100'),api('/api/admin/activity?limit=100')]);
