@@ -6,7 +6,7 @@ async function authRequest(path,payload){
   return result;
 }
 function authMessage(form,text,isError=false){
-  const box=form.querySelector('.message');box.textContent=text;box.classList.toggle('error',isError);
+  const box=form?.querySelector('.message');if(!box){console.error('Authentication message element is missing from the form.');return;}box.textContent=text;box.classList.toggle('error',isError);
 }
 function openAuth(id){const dialog=document.getElementById(id);if(dialog&&!dialog.open)dialog.showModal();}
 function authToast(text,error=false){const dialog=document.querySelector('dialog[open]');const toast=document.createElement('div');toast.className=`${dialog?'auth-toast':'toast'} ${error?'toast-error':'toast-success'}`;toast.setAttribute('role',error?'alert':'status');toast.setAttribute('aria-live',error?'assertive':'polite');toast.textContent=text;if(dialog){const form=dialog.querySelector('form'),message=form?.querySelector('.message');if(message)message.before(toast);else form?.append(toast);toast.scrollIntoView({block:'nearest'});}else{let region=document.getElementById('toast-region');if(!region){region=document.createElement('div');region.id='toast-region';region.className='toast-region';region.setAttribute('aria-live','polite');document.body.append(region);}region.append(toast);}setTimeout(()=>toast.remove(),5000);}
