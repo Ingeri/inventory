@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inventory.app.repository.InventoryRepository;
 import com.inventory.app.repository.InventoryRepository.InsufficientStockException;
+import com.inventory.app.repository.InventoryRepository.NotFoundException;
+import com.inventory.app.security.Principal;
+import com.inventory.app.security.SessionManager;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import java.io.IOException;
@@ -15,166 +18,114 @@ import java.util.Map;
 public class ApiController implements HttpHandler {
     private final InventoryRepository repository;
     private final ObjectMapper mapper;
-    public ApiController(InventoryRepository repository, ObjectMapper mapper) { this.repository = repository; this.mapper = mapper; }
+    private final SessionManager sessions;
+    public ApiController(InventoryRepository repository,ObjectMapper mapper,SessionManager sessions){this.repository=repository;this.mapper=mapper;this.sessions=sessions;}
 
-    @Override public void handle(HttpExchange exchange) throws IOException {
-        try {
-            String method = exchange.getRequestMethod();
-            String path = exchange.getRequestURI().getPath();
-            if (path.equals("/api/categories")) {
-                if ("GET".equals(method)) { send(exchange, 200, repository.findCategories()); return; }
-                if ("POST".equals(method)) {
-                    JsonNode body = body(exchange);
-                    String name = requiredText(body, "name", 100);
-                    String description = optionalText(body, "description", Integer.MAX_VALUE);
-                    send(exchange, 201, repository.createCategory(name, description)); return;
-                }
-            }
-            if (path.equals("/api/suppliers")) {
-                if ("GET".equals(method)) { send(exchange, 200, repository.findSuppliers()); return; }
-                if ("POST".equals(method)) {
-                    JsonNode body = body(exchange);
-                    String name = requiredText(body, "name", 120);
-                    String email = optionalText(body, "contactEmail", 120);
-                    String phone = optionalText(body, "phone", 40);
-                    if (email != null && !email.isBlank() && !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")) throw new BadRequest("Enter a valid supplier email address");
-                    send(exchange, 201, repository.createSupplier(name, email, phone)); return;
-                }
-            }
-            if (path.equals("/api/items")) {
-                if ("GET".equals(method)) { send(exchange, 200, repository.findItems()); return; }
-                if ("POST".equals(method)) {
-                    JsonNode body = body(exchange);
-                    String sku = requiredText(body, "sku", 50);
-                    String name = requiredText(body, "name", 120);
-                    int quantity = integer(body, "quantity", 0, 0);
-                    int reorderLevel = integer(body, "reorderLevel", 0, 5);
-                    BigDecimal price = decimal(body, "price", BigDecimal.ZERO);
-                    send(exchange, 201, repository.createItem(sku, name, optionalId(body, "categoryId"), optionalId(body, "supplierId"), quantity, reorderLevel, price)); return;
-                }
-            }
-            String[] parts = path.split("/");
-            if (parts.length == 4 && "api".equals(parts[1]) && "items".equals(parts[2])) {
-                int id = positiveId(parts[3]);
-                if ("PUT".equals(method)) {
-                    JsonNode body = body(exchange);
-                    String sku = requiredText(body, "sku", 50);
-                    String name = requiredText(body, "name", 120);
-                    int reorderLevel = integer(body, "reorderLevel", 0, 5);
-                    BigDecimal price = decimal(body, "price", BigDecimal.ZERO);
-                    var item = repository.updateItem(id, sku, name, optionalId(body, "categoryId"), optionalId(body, "supplierId"), reorderLevel, price);
-                    if (item == null) notFound(exchange, "Item"); else send(exchange, 200, item);
-                    return;
-                }
-                if ("DELETE".equals(method)) {
-                    if (!repository.deleteItem(id)) notFound(exchange, "Item"); else send(exchange, 200, Map.of("message", "Item deleted"));
-                    return;
-                }
-            }
-            if (path.equals("/api/movements")) {
-                if ("GET".equals(method)) {
-                    int limit = 50;
-                    String raw = queryParam(exchange.getRequestURI().getRawQuery(), "limit");
-                    if (raw != null) {
-                        try { limit = Integer.parseInt(raw); } catch (NumberFormatException e) { throw new BadRequest("Limit must be a number between 1 and 200"); }
-                        if (limit < 1 || limit > 200) throw new BadRequest("Limit must be between 1 and 200");
-                    }
-                    send(exchange, 200, repository.findMovements(limit)); return;
-                }
-                if ("POST".equals(method)) {
-                    JsonNode body = body(exchange);
-                    int itemId = positiveId(requiredInteger(body, "itemId"));
-                    int amount = integer(body, "quantityChange", -1, -1);
-                    if (amount <= 0) throw new BadRequest("Quantity change must be a positive integer");
-                    String type = requiredText(body, "movementType", 10).toUpperCase(java.util.Locale.ROOT);
-                    if (!type.equals("IN") && !type.equals("OUT")) throw new BadRequest("Movement type must be IN or OUT");
-                    String note = optionalText(body, "note", 255);
-                    var item = repository.recordMovement(itemId, type, amount, note);
-                    if (item == null) notFound(exchange, "Item");
-                    else send(exchange, 201, Map.of("item", item, "message", "Stock movement recorded"));
-                    return;
-                }
-            }
-            send(exchange, 404, Map.of("error", "Route not found"));
-        } catch (BadRequest e) {
-            send(exchange, 400, Map.of("error", e.getMessage()));
-        } catch (InsufficientStockException e) {
-            send(exchange, 400, Map.of("error", e.getMessage(), "available", e.getAvailable()));
-        } catch (JsonProcessingException e) {
-            send(exchange, 400, Map.of("error", "Request body must contain valid JSON"));
-        } catch (SQLException e) {
-            if ("23505".equals(e.getSQLState())) send(exchange, 400, Map.of("error", "That SKU or category name is already in use"));
-            else if ("23503".equals(e.getSQLState())) send(exchange, 400, Map.of("error", "Choose an existing category, supplier, and item"));
-            else if ("23514".equals(e.getSQLState())) send(exchange, 400, Map.of("error", "The submitted values do not meet the inventory rules"));
-            else { e.printStackTrace(System.err); send(exchange, 500, Map.of("error", "Database error while processing the request")); }
-        } catch (Exception e) {
-            e.printStackTrace(System.err);
-            send(exchange, 500, Map.of("error", "Server error while processing the request"));
-        } finally { exchange.close(); }
+    @Override public void handle(HttpExchange exchange)throws IOException{
+        try{
+            String path=exchange.getRequestURI().getPath(),method=exchange.getRequestMethod();
+            if(path.equals("/api/auth/login")&&method.equals("POST")){login(exchange);return;}
+            if(path.equals("/api/auth/logout")&&method.equals("POST")){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,200,Map.of("message","Signed out"));return;}
+            Principal session=sessions.get(exchange);
+            if(path.equals("/api/auth/me")&&method.equals("GET")){if(session==null){send(exchange,401,Map.of("error","Sign in required"));return;}Principal current=repository.activePrincipal(session.id());if(current==null){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,401,Map.of("error","Account is inactive"));return;}send(exchange,200,current);return;}
+            if(session==null){send(exchange,401,Map.of("error","Sign in required"));return;}
+            Principal user=repository.activePrincipal(session.id());
+            if(user==null){sessions.remove(exchange);sessions.clearCookie(exchange);send(exchange,401,Map.of("error","Account or business is inactive"));return;}
+            if(path.startsWith("/api/admin/")){requireRole(user,"SITE_ADMIN");admin(exchange,user,path,method);return;}
+            if(path.startsWith("/api/business/")){requireRole(user,"BUSINESS_ADMIN");business(exchange,user,path,method);return;}
+            inventory(exchange,user,path,method);
+        }catch(BadRequest e){send(exchange,400,Map.of("error",e.getMessage()));}
+        catch(Forbidden e){send(exchange,403,Map.of("error",e.getMessage()));}
+        catch(NotFoundException e){send(exchange,404,Map.of("error",e.getMessage()));}
+        catch(InsufficientStockException e){send(exchange,400,Map.of("error",e.getMessage(),"available",e.getAvailable()));}
+        catch(JsonProcessingException e){send(exchange,400,Map.of("error","Request body must contain valid JSON"));}
+        catch(SQLException e){String state=e.getSQLState();if("23505".equals(state))send(exchange,400,Map.of("error","A business, login, SKU, or category name already exists"));else if("23503".equals(state))send(exchange,400,Map.of("error","A referenced record does not exist"));else if("23514".equals(state))send(exchange,400,Map.of("error","Submitted values violate an inventory rule"));else{e.printStackTrace(System.err);send(exchange,500,Map.of("error","Database error"));}}
+        catch(Exception e){e.printStackTrace(System.err);send(exchange,500,Map.of("error","Server error"));}
+        finally{exchange.close();}
     }
-    private JsonNode body(HttpExchange exchange) throws IOException {
-        JsonNode value = mapper.readTree(exchange.getRequestBody());
-        if (value == null || !value.isObject()) throw new BadRequest("Request body must be a JSON object");
-        return value;
+
+    private void login(HttpExchange x)throws IOException,SQLException{
+        JsonNode body=body(x);String identifier=requiredText(body,"identifier",150),password=requiredText(body,"password",500);
+        String forwarded=x.getRequestHeaders().getFirst("X-Forwarded-For");String ip=forwarded==null?x.getRemoteAddress().getAddress().getHostAddress():forwarded.split(",")[0].trim();
+        Principal principal=repository.authenticate(identifier,password,ip,x.getRequestHeaders().getFirst("User-Agent"));
+        if(principal==null){send(x,401,Map.of("error","Login failed. Check your sign-in and password, and make sure the account is active."));return;}
+        sessions.setCookie(x,sessions.create(principal));send(x,200,principal);
     }
-    private static String requiredText(JsonNode body, String field, int max) {
-        JsonNode value = body.get(field);
-        if (value == null || value.isNull() || !value.isTextual()) throw new BadRequest(field + " is required");
-        String text = value.asText().trim();
-        if (text.isEmpty() || text.length() > max) throw new BadRequest(field + " must be between 1 and " + max + " characters");
-        return text;
+    private void admin(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
+        if(path.equals("/api/admin/overview")&&method.equals("GET")){send(x,200,repository.overview());return;}
+        if(path.equals("/api/admin/businesses")){
+            if(method.equals("GET")){send(x,200,repository.businesses());return;}
+            if(method.equals("POST")){JsonNode b=body(x);String name=requiredText(b,"name",120),slug=requiredText(b,"slug",60).toLowerCase(java.util.Locale.ROOT);if(!slug.matches("[a-z0-9]+(?:[a-z0-9-]*[a-z0-9])?"))throw new BadRequest("Slug must use lowercase letters, numbers, and interior hyphens");send(x,201,repository.createBusiness(name,slug,user.id()));return;}
+        }
+        String[] p=path.split("/");
+        if(p.length==6&&p[3].equals("businesses")&&p[5].equals("status")&&method.equals("PATCH")){int id=id(p[4]);boolean active=requiredBoolean(body(x),"active");if(!repository.setBusinessActive(id,active,user.id()))notFound(x,"Business");else send(x,200,Map.of("active",active));return;}
+        if(p.length==6&&p[3].equals("businesses")&&p[5].equals("admins")){
+            int businessId=id(p[4]);if(method.equals("GET")){send(x,200,repository.businessAdmins(businessId));return;}
+            if(method.equals("POST")){JsonNode b=body(x);String full=requiredText(b,"fullName",120),identifier=requiredText(b,"loginIdentifier",150).toLowerCase(java.util.Locale.ROOT),username=optionalText(b,"username",80);if(username==null)username=identifier;if(username.length()>80)throw new BadRequest("Username must be at most 80 characters");String password=strongPassword(b);send(x,201,repository.createBusinessAdmin(businessId,username,identifier,full,password,user.id()));return;}
+        }
+        if(p.length==8&&p[3].equals("businesses")&&p[5].equals("admins")&&p[7].equals("status")&&method.equals("PATCH")){int bid=id(p[4]),uid=id(p[6]);boolean active=requiredBoolean(body(x),"active");if(!repository.setUserActive(bid,uid,active,user.id(),"BUSINESS_ADMIN"))notFound(x,"Business administrator");else send(x,200,Map.of("active",active));return;}
+        if(p.length==8&&p[3].equals("businesses")&&p[5].equals("admins")&&p[7].equals("reset-password")&&method.equals("POST")){int bid=id(p[4]),uid=id(p[6]);String password=strongPassword(body(x));if(!repository.resetUserPassword(bid,uid,password,user.id(),"BUSINESS_ADMIN"))notFound(x,"Business administrator");else send(x,200,Map.of("message","Password reset"));return;}
+        if(path.equals("/api/admin/login-history")&&method.equals("GET")){send(x,200,repository.loginHistory(null,limit(x)));return;}
+        if(path.equals("/api/admin/activity")&&method.equals("GET")){send(x,200,repository.activityLogs(null,limit(x)));return;}
+        send(x,404,Map.of("error","Admin route not found"));
     }
-    private static String optionalText(JsonNode body, String field, int max) {
-        JsonNode value = body.get(field);
-        if (value == null || value.isNull()) return null;
-        if (!value.isTextual()) throw new BadRequest(field + " must be text");
-        String text = value.asText().trim();
-        if (text.length() > max) throw new BadRequest(field + " is too long");
-        return text.isEmpty() ? null : text;
+    private void business(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
+        if(user.businessId()==null)throw new Forbidden("This account has no business workspace");int bid=user.businessId();String[] p=path.split("/");
+        if(path.equals("/api/business/cashiers")){
+            if(method.equals("GET")){send(x,200,repository.cashiers(bid));return;}
+            if(method.equals("POST")){JsonNode b=body(x);send(x,201,repository.createCashier(bid,requiredText(b,"cashierUsername",80),requiredText(b,"fullName",120),strongPassword(b),user.id()));return;}
+        }
+        if(p.length==5&&p[3].equals("cashiers")&&p[4].matches("[0-9]+")){int uid=id(p[4]);if(method.equals("PATCH")){boolean active=requiredBoolean(body(x),"active");if(!repository.setUserActive(bid,uid,active,user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("active",active));return;}}
+        if(p.length==6&&p[3].equals("cashiers")&&p[5].equals("reset-password")&&method.equals("POST")){int uid=id(p[4]);if(!repository.resetUserPassword(bid,uid,strongPassword(body(x)),user.id(),"CASHIER"))notFound(x,"Cashier");else send(x,200,Map.of("message","Password reset"));return;}
+        if(path.equals("/api/business/login-history")&&method.equals("GET")){send(x,200,repository.loginHistory(bid,limit(x)));return;}
+        if(path.equals("/api/business/activity")&&method.equals("GET")){send(x,200,repository.activityLogs(bid,limit(x)));return;}
+        send(x,404,Map.of("error","Business route not found"));
     }
-    private static int integer(JsonNode body, String field, int minimum, int fallback) {
-        JsonNode value = body.get(field);
-        if (value == null) return fallback;
-        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < minimum) throw new BadRequest(field + " must be an integer of " + minimum + " or greater");
-        return value.asInt();
+    private void inventory(HttpExchange x,Principal user,String path,String method)throws IOException,SQLException{
+        if(!user.role().equals("BUSINESS_ADMIN")&&!user.role().equals("CASHIER"))throw new Forbidden("This role cannot access business inventory");
+        String role=user.role();int bid=user.businessId()==null?0:user.businessId();boolean admin=role.equals("BUSINESS_ADMIN");
+        if(path.equals("/api/categories")){
+            if(method.equals("GET")){send(x,200,repository.findCategories(bid));return;}
+            if(method.equals("POST")){requireAdmin(admin);JsonNode b=body(x);send(x,201,repository.createCategory(bid,requiredText(b,"name",100),optionalText(b,"description",8000),user.id()));return;}
+        }
+        if(path.matches("/api/categories/[0-9]+")&&method.equals("PUT")){requireAdmin(admin);JsonNode b=body(x);var value=repository.updateCategory(bid,id(path.substring(path.lastIndexOf('/')+1)),requiredText(b,"name",100),optionalText(b,"description",8000),user.id());if(value==null)notFound(x,"Category");else send(x,200,value);return;}
+        if(path.matches("/api/categories/[0-9]+")&&method.equals("DELETE")){requireAdmin(admin);if(!repository.deleteCategory(bid,id(path.substring(path.lastIndexOf('/')+1)),user.id()))notFound(x,"Category");else send(x,200,Map.of("message","Category deleted"));return;}
+        if(path.equals("/api/suppliers")){
+            if(method.equals("GET")){send(x,200,repository.findSuppliers(bid));return;}
+            if(method.equals("POST")){requireAdmin(admin);JsonNode b=body(x);String email=optionalText(b,"contactEmail",120);if(email!=null&&!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))throw new BadRequest("Enter a valid supplier email");send(x,201,repository.createSupplier(bid,requiredText(b,"name",120),email,optionalText(b,"phone",40),user.id()));return;}
+        }
+        if(path.matches("/api/suppliers/[0-9]+")&&method.equals("PUT")){requireAdmin(admin);JsonNode b=body(x);String email=optionalText(b,"contactEmail",120);if(email!=null&&!email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))throw new BadRequest("Enter a valid supplier email");var value=repository.updateSupplier(bid,id(path.substring(path.lastIndexOf('/')+1)),requiredText(b,"name",120),email,optionalText(b,"phone",40),user.id());if(value==null)notFound(x,"Supplier");else send(x,200,value);return;}
+        if(path.matches("/api/suppliers/[0-9]+")&&method.equals("DELETE")){requireAdmin(admin);if(!repository.deleteSupplier(bid,id(path.substring(path.lastIndexOf('/')+1)),user.id()))notFound(x,"Supplier");else send(x,200,Map.of("message","Supplier deleted"));return;}
+        if(path.equals("/api/items")){
+            if(method.equals("GET")){send(x,200,repository.findItems(bid));return;}
+            if(method.equals("POST")){requireAdmin(admin);JsonNode b=body(x);send(x,201,repository.createItem(bid,requiredText(b,"sku",50),requiredText(b,"name",120),optionalId(b,"categoryId"),optionalId(b,"supplierId"),integer(b,"quantity",0,0),integer(b,"reorderLevel",0,5),decimal(b,"price"),user.id()));return;}
+        }
+        String[] p=path.split("/");if(p.length==4&&p[1].equals("api")&&p[2].equals("items")){
+            requireAdmin(admin);int iid=id(p[3]);if(method.equals("PUT")){JsonNode b=body(x);var item=repository.updateItem(bid,iid,requiredText(b,"sku",50),requiredText(b,"name",120),optionalId(b,"categoryId"),optionalId(b,"supplierId"),integer(b,"reorderLevel",0,5),decimal(b,"price"),user.id());if(item==null)notFound(x,"Item");else send(x,200,item);return;}
+            if(method.equals("DELETE")){if(!repository.deleteItem(bid,iid,user.id()))notFound(x,"Item");else send(x,200,Map.of("message","Item deleted"));return;}
+        }
+        if(path.equals("/api/movements")){
+            if(method.equals("GET")){send(x,200,repository.findMovements(bid,limit(x)));return;}
+            if(method.equals("POST")){JsonNode b=body(x);int iid=positiveInteger(b,"itemId"),amount=integer(b,"quantityChange",1,-1);String type=requiredText(b,"movementType",10).toUpperCase(java.util.Locale.ROOT);if(!type.equals("IN")&&!type.equals("OUT"))throw new BadRequest("Movement type must be IN or OUT");var item=repository.recordMovement(bid,iid,type,amount,optionalText(b,"note",255),user.id());if(item==null)notFound(x,"Item");else send(x,201,Map.of("item",item,"message","Stock movement recorded"));return;}
+        }
+        throw new Forbidden("This role cannot access that route");
     }
-    private static int requiredInteger(JsonNode body, String field) {
-        JsonNode value = body.get(field);
-        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt()) throw new BadRequest(field + " must be an integer");
-        return value.asInt();
-    }
-    private static Integer optionalId(JsonNode body, String field) {
-        JsonNode value = body.get(field);
-        if (value == null || value.isNull()) return null;
-        if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() <= 0) throw new BadRequest(field + " must be a positive integer or null");
-        return value.asInt();
-    }
-    private static BigDecimal decimal(JsonNode body, String field, BigDecimal fallback) {
-        JsonNode value = body.get(field);
-        if (value == null) return fallback;
-        try {
-            BigDecimal result = value.isNumber() ? value.decimalValue() : value.isTextual() ? new BigDecimal(value.asText()) : null;
-            if (result == null || result.signum() < 0 || result.precision() > 10 || result.scale() > 2) throw new BadRequest(field + " must be between 0 and 99999999.99 with up to 2 decimals");
-            return result;
-        } catch (NumberFormatException e) { throw new BadRequest(field + " must be a valid non-negative number"); }
-    }
-    private static int positiveId(String raw) {
-        try { return positiveId(Integer.parseInt(raw)); }
-        catch (NumberFormatException e) { throw new BadRequest("ID must be a positive integer"); }
-    }
-    private static int positiveId(int id) { if (id <= 0) throw new BadRequest("ID must be a positive integer"); return id; }
-    private static String queryParam(String query, String name) {
-        if (query == null) return null;
-        for (String part : query.split("&")) { String[] pair = part.split("=", 2); if (pair[0].equals(name)) return pair.length == 2 ? pair[1] : ""; }
-        return null;
-    }
-    private void notFound(HttpExchange exchange, String type) throws IOException { send(exchange, 404, Map.of("error", type + " not found")); }
-    private void send(HttpExchange exchange, int status, Object body) throws IOException {
-        byte[] bytes = mapper.writeValueAsBytes(body);
-        exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-        exchange.getResponseHeaders().set("Cache-Control", "no-store");
-        exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
-        exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes);
-    }
-    private static class BadRequest extends RuntimeException { BadRequest(String message) { super(message); } }
+
+    private static void requireRole(Principal p,String role){if(!role.equals(p.role()))throw new Forbidden("This role cannot access that page");}
+    private static void requireAdmin(boolean ok){if(!ok)throw new Forbidden("Business administrator access required");}
+    private JsonNode body(HttpExchange x)throws IOException{JsonNode b=mapper.readTree(x.getRequestBody());if(b==null||!b.isObject())throw new BadRequest("Request body must be a JSON object");return b;}
+    private static String requiredText(JsonNode b,String field,int max){JsonNode v=b.get(field);if(v==null||v.isNull()||!v.isTextual())throw new BadRequest(field+" is required");String s=v.asText().trim();if(s.isEmpty()||s.length()>max)throw new BadRequest(field+" must be between 1 and "+max+" characters");return s;}
+    private static String optionalText(JsonNode b,String field,int max){JsonNode v=b.get(field);if(v==null||v.isNull())return null;if(!v.isTextual())throw new BadRequest(field+" must be text");String s=v.asText().trim();if(s.length()>max)throw new BadRequest(field+" is too long");return s.isEmpty()?null:s;}
+    private static String strongPassword(JsonNode b){String p=requiredText(b,"password",200);if(p.length()<12)throw new BadRequest("Use a password with at least 12 characters");return p;}
+    private static int integer(JsonNode b,String field,int min,int fallback){JsonNode v=b.get(field);if(v==null)return fallback;if(!v.isIntegralNumber()||!v.canConvertToInt()||v.asInt()<min)throw new BadRequest(field+" must be an integer of "+min+" or greater");return v.asInt();}
+    private static int positiveInteger(JsonNode b,String field){int n=integer(b,field,1,-1);if(n<1)throw new BadRequest(field+" must be a positive integer");return n;}
+    private static Integer optionalId(JsonNode b,String f){JsonNode v=b.get(f);if(v==null||v.isNull())return null;if(!v.isIntegralNumber()||!v.canConvertToInt()||v.asInt()<1)throw new BadRequest(f+" must be a positive integer or null");return v.asInt();}
+    private static BigDecimal decimal(JsonNode b,String f){JsonNode v=b.get(f);if(v==null)return BigDecimal.ZERO;try{BigDecimal n=v.isNumber()?v.decimalValue():v.isTextual()?new BigDecimal(v.asText()):null;if(n==null||n.signum()<0||n.precision()>10||n.scale()>2)throw new BadRequest(f+" must be a non-negative amount with up to 2 decimals");return n;}catch(NumberFormatException e){throw new BadRequest(f+" must be a valid amount");}}
+    private static boolean requiredBoolean(JsonNode b,String f){JsonNode v=b.get(f);if(v==null||!v.isBoolean())throw new BadRequest(f+" must be true or false");return v.asBoolean();}
+    private static int id(String value){try{int i=Integer.parseInt(value);if(i<1)throw new NumberFormatException();return i;}catch(NumberFormatException e){throw new BadRequest("ID must be a positive integer");}}
+    private static int limit(HttpExchange x){String query=x.getRequestURI().getRawQuery();if(query==null)return 50;for(String p:query.split("&")){if(p.startsWith("limit=")){try{int n=Integer.parseInt(p.substring(6));if(n>0&&n<=200)return n;}catch(NumberFormatException ignored){}throw new BadRequest("Limit must be between 1 and 200");}}return 50;}
+    private void notFound(HttpExchange x,String what)throws IOException{send(x,404,Map.of("error",what+" not found"));}
+    private void send(HttpExchange x,int status,Object value)throws IOException{byte[] bytes=mapper.writeValueAsBytes(value);x.getResponseHeaders().set("Content-Type","application/json; charset=utf-8");x.getResponseHeaders().set("Cache-Control","no-store");x.getResponseHeaders().set("X-Content-Type-Options","nosniff");x.sendResponseHeaders(status,bytes.length);x.getResponseBody().write(bytes);}
+    private static class BadRequest extends RuntimeException{BadRequest(String m){super(m);}}
+    private static class Forbidden extends RuntimeException{Forbidden(String m){super(m);}}
 }

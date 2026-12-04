@@ -1,2 +1,16 @@
-# Inviroment variables
+# Local secrets and environment overrides
 .env
+
+# Maven build output
+target/
+
+# Java and IDE files
+*.class
+.idea/
+.vscode/
+*.iml
+
+# OS/editor temporary files
+.DS_Store
+*.swp
+*.log

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inventory.app.config.DbConfig;
 import com.inventory.app.controller.ApiController;
 import com.inventory.app.repository.InventoryRepository;
+import com.inventory.app.security.SessionManager;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -12,13 +13,20 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 
 public class Main {
-    private static final Map<String, String> TYPES = Map.of(".html", "text/html; charset=utf-8", ".css", "text/css; charset=utf-8", ".js", "application/javascript; charset=utf-8");
+    private static final Map<String, String> TYPES = Map.ofEntries(
+            Map.entry(".html", "text/html; charset=utf-8"), Map.entry(".css", "text/css; charset=utf-8"),
+            Map.entry(".js", "application/javascript; charset=utf-8"), Map.entry(".svg", "image/svg+xml"),
+            Map.entry(".png", "image/png"), Map.entry(".ico", "image/x-icon"),
+            Map.entry(".webmanifest", "application/manifest+json"), Map.entry(".json", "application/manifest+json"));
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(envOrDefault("PORT", "8080"));
         DbConfig db = new DbConfig();
         ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        InventoryRepository repository = new InventoryRepository(db);
+        repository.ensureSiteAdmin();
+        SessionManager sessions = new SessionManager();
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
-        server.createContext("/api/", new ApiController(new InventoryRepository(db), mapper));
+        server.createContext("/api/", new ApiController(repository, mapper, sessions));
         server.createContext("/", Main::serveStatic);
         server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
         server.start();
@@ -29,7 +37,11 @@ public class Main {
             exchange.sendResponseHeaders(405, -1); exchange.close(); return;
         }
         String requestPath = exchange.getRequestURI().getPath();
-        if (requestPath.equals("/")) requestPath = "/index.html";
+        if (requestPath.equals("/") || requestPath.equals("/inventory") || requestPath.equals("/inventory/")) {
+            requestPath = "/index.html";
+        } else if (requestPath.startsWith("/inventory/")) {
+            requestPath = requestPath.substring("/inventory".length());
+        }
         if (requestPath.contains("..") || requestPath.indexOf('\\') >= 0) { sendText(exchange, 400, "Bad request"); return; }
         String fileName = requestPath.substring(1);
         String type = TYPES.entrySet().stream().filter(e -> fileName.endsWith(e.getKey())).map(Map.Entry::getValue).findFirst().orElse(null);
