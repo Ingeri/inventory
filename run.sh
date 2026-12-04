@@ -26,6 +26,7 @@ if [[ "${1-}" == "--port" ]]; then
 fi
 
 PORT="${PORT:-8081}"
+export PORT
 echo "Building inventory-app..."
 mvn -B clean package -DskipTests
 echo "Starting at http://localhost:${PORT}/inventory"

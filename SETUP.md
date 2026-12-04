@@ -16,7 +16,7 @@
    ./run.sh
    ```
 
-   Visit `http://localhost:8081/inventory`. The script loads `.env`, builds the JAR, and starts the server on port 8081 by default, leaving port 8080 available for Java Blog. You can choose another port with `PORT=8082 ./run.sh`.
+   Visit `http://localhost:8081/inventory`. The script loads `.env`, builds the JAR, and starts the server on port 8081 by default, leaving port 8080 available for Java Blog. You can choose another port for one run with `./run.sh --port 8082`. Values in `.env` take priority over stale PORT values exported in your terminal.
 
 ## First site administrator
 

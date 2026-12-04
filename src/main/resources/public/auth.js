@@ -25,9 +25,9 @@ if(loginForm)loginForm.addEventListener('submit',async event=>{
   const button=form.querySelector('[type="submit"]');
   button.disabled=true;authMessage(form,'');
   try{
-    await authRequest('/api/auth/login',{identifier:data.get('identifier').trim(),password:data.get('password')});
+    const user=await authRequest('/api/auth/login',{identifier:data.get('identifier').trim(),password:data.get('password')});
     form.reset();authMessage(form,'Sign-in successful. Opening your workspace…');
-    setTimeout(()=>window.location.assign('/inventory'),700);
+    setTimeout(()=>window.location.assign(user.role==='SITE_ADMIN'?'/inventory/admin':user.role==='BUSINESS_ADMIN'?'/inventory/business':'/inventory/cashier'),700);
   }catch(error){authMessage(form,error.message,true);}
   finally{button.disabled=false;}
 });
@@ -40,12 +40,12 @@ if(signupForm)signupForm.addEventListener('submit',async event=>{
   const button=form.querySelector('[type="submit"]');
   button.disabled=true;authMessage(form,'');
   try{
-    await authRequest('/api/auth/signup',{
+    const user=await authRequest('/api/auth/signup',{
       businessName:data.get('businessName').trim(),businessSlug:data.get('businessSlug').trim().toLowerCase(),
       fullName:data.get('fullName').trim(),identifier:data.get('identifier').trim(),password:data.get('password')
     });
     form.reset();authMessage(form,'Your workspace is ready. You are signed in as its business admin. Opening it now…');
-    setTimeout(()=>window.location.assign('/inventory'),900);
+    setTimeout(()=>window.location.assign(user.role==='SITE_ADMIN'?'/inventory/admin':user.role==='BUSINESS_ADMIN'?'/inventory/business':'/inventory/cashier'),900);
   }catch(error){authMessage(form,error.message,true);}
   finally{button.disabled=false;}
 });
