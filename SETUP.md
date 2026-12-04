@@ -50,6 +50,12 @@ To completely reset a **local database**, first back up any data you need. Then,
 
 The app checks for its tables during startup, so apply the schema before the first service deploy. The Blueprint sets `/inventory/` as the service health check. To set up the web service from the Render dashboard instead, create a **Docker** web service with the repository root as its Docker context and `./Dockerfile` as its Dockerfile path. Set `DATABASE_URL`, `SESSION_SECRET`, `SITE_ADMIN_USER`, and `SITE_ADMIN_PASSWORD` before deploying, and apply the schema first as described above. The app binds to `0.0.0.0` on Render's injected `PORT`.
 
+#### Troubleshooting: connection refused at `localhost:5432`
+
+If startup logs show `Connection to localhost:5432 refused`, the service has no `DATABASE_URL` and is using the local development default. In the Render web service, open **Environment**, add `DATABASE_URL`, and set it to the PostgreSQL database's **internal** connection URL from the database's **Connect** page. Keep the web service and database in the same region. Save the change and redeploy. Do not use `localhost` for a separate Render database. If the next error says the schema is missing, apply `schema.sql` to this same database.
+
+You can also use Render's `postgres://...` or `postgresql://...` connection URL as `DB_URL`; the app converts it to JDBC and reads the credentials from the URL. If using a JDBC-formatted `DB_URL`, set `DB_USER` and `DB_PASSWORD` separately.
+
 ### Build and run the container locally
 
 Build the image from the project root:

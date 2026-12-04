@@ -17,9 +17,17 @@ public final class DbConfig {
             this.user = parsed.user();
             this.password = parsed.password();
         } else {
-            this.url = envOrDefault("DB_URL", "jdbc:postgresql://localhost:5432/inventory");
-            this.user = envOrDefault("DB_USER", "campus_ride_user");
-            this.password = envOrDefault("DB_PASSWORD", "change_this_password");
+            String dbUrl = envOrDefault("DB_URL", "jdbc:postgresql://localhost:5432/inventory");
+            if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+                Parsed parsed = parseDatabaseUrl(dbUrl);
+                this.url = parsed.url();
+                this.user = parsed.user();
+                this.password = parsed.password();
+            } else {
+                this.url = dbUrl;
+                this.user = envOrDefault("DB_USER", "campus_ride_user");
+                this.password = envOrDefault("DB_PASSWORD", "change_this_password");
+            }
         }
     }
 
@@ -46,7 +54,10 @@ public final class DbConfig {
         }
     }
 
-    private static String decode(String value) { return URLDecoder.decode(value, StandardCharsets.UTF_8); }
+    private static String decode(String value) {
+        // URLDecoder treats '+' as a space, but '+' is valid in URI user-info.
+        return URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
+    }
     private static String envOrDefault(String key, String fallback) {
         String value = System.getenv(key);
         return value == null || value.isBlank() ? fallback : value;
