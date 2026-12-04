@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: inventory
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /inventory/
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SITE_ADMIN_USER
+        sync: false
+      - key: SITE_ADMIN_PASSWORD
+        sync: false

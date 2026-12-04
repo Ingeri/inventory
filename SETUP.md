@@ -34,4 +34,34 @@ To completely reset a **local database**, first back up any data you need. Then,
 
 ## Render
 
-Apply `schema.sql` to the Render PostgreSQL database, configure `DATABASE_URL`, `SESSION_SECRET`, `SITE_ADMIN_USER`, and `SITE_ADMIN_PASSWORD` in the web service environment, then deploy the Docker service. Render supplies `PORT` automatically.
+### Deploy with the Blueprint
+
+1. Push this project to GitHub.
+2. Create a PostgreSQL database in Render first. Keep it in the same region as the web service you will create. Copy both its internal and external connection strings.
+3. Apply `schema.sql` before starting the web service. From a computer with `psql` installed, run:
+
+   ```bash
+   psql "<Render external database URL>" -f schema.sql
+   ```
+
+   The database must allow connections from your computer while applying the schema. Keep both connection strings private.
+4. In Render, choose **New → Blueprint** and connect the repository. For `DATABASE_URL`, provide the database's **internal** connection string. Set `SITE_ADMIN_USER` and a unique `SITE_ADMIN_PASSWORD` of at least 12 characters when prompted. Render generates `SESSION_SECRET` and supplies `PORT` automatically.
+5. When the deploy completes, open the service URL followed by `/inventory/`.
+
+The app checks for its tables during startup, so apply the schema before the first service deploy. The Blueprint sets `/inventory/` as the service health check. To set up the web service from the Render dashboard instead, create a **Docker** web service with the repository root as its Docker context and `./Dockerfile` as its Dockerfile path. Set `DATABASE_URL`, `SESSION_SECRET`, `SITE_ADMIN_USER`, and `SITE_ADMIN_PASSWORD` before deploying, and apply the schema first as described above. The app binds to `0.0.0.0` on Render's injected `PORT`.
+
+### Build and run the container locally
+
+Build the image from the project root:
+
+```bash
+docker build -t inventory:local .
+```
+
+For a local PostgreSQL server running on your computer, change `DB_URL` in `.env` to `jdbc:postgresql://host.docker.internal:5432/inventory`, then run:
+
+```bash
+docker run --rm --name inventory -p 8081:8081 --add-host=host.docker.internal:host-gateway --env-file .env inventory:local
+```
+
+Open `http://localhost:8081/inventory/`. The `.env` file is excluded from both Git and the Docker build context. Set the database to `host.docker.internal` only for this local container setup; Render uses its PostgreSQL connection string through `DATABASE_URL`.

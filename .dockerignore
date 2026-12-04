@@ -1,7 +1,11 @@
 target/
 .git/
 .env
+.env.*
+!.env.example
 *.class
 .idea/
 .vscode/
 *.iml
+.DS_Store
+*.log
