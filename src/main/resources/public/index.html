@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f5f2">
+  <title>Stockroom — Inventory</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#" aria-label="Stockroom home"><span class="brand-mark">s</span><span>stockroom<span class="brand-period">.</span></span></a>
+      <div class="workspace"><div class="workspace-icon">W</div><div><strong>Workspace</strong><small>Personal account</small></div><span class="chevrons">⌃<br>⌄</span></div>
+      <div class="nav-label">WORKSPACE</div>
+      <nav class="main-nav" aria-label="Main navigation">
+        <a class="nav-item active" href="#inventory"><span class="nav-icon">▦</span>Inventory<span class="nav-count" id="nav-count">0</span></a>
+        <a class="nav-item muted" href="#activity" title="Activity summary"><span class="nav-icon">◷</span>Activity</a>
+      </nav>
+      <div class="sidebar-bottom"><div class="help-card"><span class="help-icon">?</span><div><strong>Need a hand?</strong><small>We're here to help.</small></div><span class="arrow">↗</span></div><div class="user-row"><div class="avatar">JD</div><div><strong>Jordan Davis</strong><small>Administrator</small></div><span class="more">···</span></div></div>
+    </aside>
+
+    <main class="main-content" id="inventory">
+      <header class="topbar"><div class="breadcrumbs"><span>Workspace</span><span class="crumb-slash">/</span><strong>Inventory</strong></div><div class="top-actions"><button class="icon-button" aria-label="Notifications">♧<i></i></button><div class="top-avatar">JD</div></div></header>
+      <section class="page-wrap">
+        <div class="page-heading"><div><div class="eyebrow"><span class="live-dot"></span>INVENTORY OVERVIEW</div><h1>Good morning, Jordan <span class="wave">✳</span></h1><p class="subtitle">Here's what's happening with your inventory today.</p></div><button class="button primary" id="open-add"><span class="plus">＋</span> Add item</button></div>
+        <div id="feedback" class="feedback" role="status" aria-live="polite"></div>
+        <section class="stats-grid" aria-label="Inventory summary">
+          <article class="stat-card"><div class="stat-top"><span>Total items</span><span class="stat-icon green">▦</span></div><div class="stat-value" id="total-items">—</div><div class="stat-foot"><span class="neutral-pill">All products</span><span class="muted-copy">in your catalog</span></div><div class="sparkline spark-green"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="stat-card"><div class="stat-top"><span>Total units in stock</span><span class="stat-icon blue">▤</span></div><div class="stat-value" id="total-units">—</div><div class="stat-foot"><span class="neutral-pill">Across all items</span><span class="muted-copy">units available</span></div><div class="sparkline spark-blue"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="stat-card"><div class="stat-top"><span>Inventory value</span><span class="stat-icon purple">＄</span></div><div class="stat-value" id="inventory-value">—</div><div class="stat-foot"><span class="neutral-pill">At listed price</span><span class="muted-copy">total value</span></div><div class="sparkline spark-purple"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="stat-card low-card"><div class="stat-top"><span>Low stock alerts</span><span class="stat-icon amber">!</span></div><div class="stat-value" id="low-stock">—</div><div class="stat-foot"><span class="alert-pill"><span>●</span>Needs attention</span></div><div class="sparkline spark-amber"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+        </section>
+
+        <section class="inventory-panel">
+          <div class="panel-heading"><div><h2>All inventory</h2><p>Manage and track your products in one place.</p></div><div class="panel-controls"><label class="search-box"><span>⌕</span><input id="search" type="search" placeholder="Search items..." aria-label="Search inventory"><kbd>⌘ K</kbd></label><button class="button secondary" id="refresh"><span class="refresh-icon">↻</span> Refresh</button><button class="button secondary filter-button" id="filter-button"><span>☷</span> Filter<span class="filter-caret">⌄</span></button></div></div>
+          <div class="table-scroll"><table><thead><tr><th class="check-col"><input type="checkbox" id="select-all" aria-label="Select all items"></th><th>ITEM <span class="sort">↕</span></th><th>SKU / ID</th><th>QUANTITY <span class="sort">↕</span></th><th>UNIT PRICE <span class="sort">↕</span></th><th>LAST UPDATED <span class="sort">↕</span></th><th></th></tr></thead><tbody id="items-body"><tr><td colspan="7" class="loading-cell"><span class="spinner"></span>Loading inventory...</td></tr></tbody></table></div>
+          <div class="table-footer"><span id="table-summary">Showing 0 items</span><div class="pagination"><button disabled aria-label="Previous page">‹</button><button class="current-page">1</button><button disabled aria-label="Next page">›</button></div><span class="rows-select">Rows per page <select aria-label="Rows per page"><option>10</option></select></span></div>
+        </section>
+        <footer class="page-footer"><span>© 2024 Stockroom, Inc.</span><span><a href="#">Privacy</a><a href="#">Support</a><span class="status-ok"><i></i>All systems operational</span></span></footer>
+      </section>
+    </main>
+  </div>
+  <dialog id="item-dialog"><form id="item-form" method="dialog"><div class="dialog-heading"><div><span class="eyebrow">NEW PRODUCT</span><h2>Add inventory item</h2></div><button type="button" class="close-button" id="close-dialog" aria-label="Close">×</button></div><label>Item name<input name="name" maxlength="100" placeholder="e.g. Wireless keyboard" required></label><div class="form-row"><label>Quantity<input name="quantity" type="number" min="0" step="1" value="0" required></label><label>Unit price<input name="price" type="number" min="0" step="0.01" value="0.00" required></label></div><div class="dialog-actions"><button type="button" class="button secondary" id="cancel-dialog">Cancel</button><button class="button primary" type="submit">Add item <span>→</span></button></div></form></dialog>
+</body>
+</html>

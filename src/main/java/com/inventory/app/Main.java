@@ -1,0 +1,55 @@
+package com.inventory.app;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.inventory.app.config.DbConfig;
+import com.inventory.app.controller.ItemController;
+import com.inventory.app.repository.ItemRepository;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.Executors;
+
+public class Main {
+    private static final Map<String, String> TYPES = Map.of(".html", "text/html; charset=utf-8", ".css", "text/css; charset=utf-8", ".js", "application/javascript; charset=utf-8");
+    public static void main(String[] args) throws Exception {
+        int port = Integer.parseInt(envOrDefault("PORT", "8080"));
+        DbConfig db = new DbConfig();
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
+        server.createContext("/api/items", new ItemController(new ItemRepository(db), mapper));
+        server.createContext("/", Main::serveStatic);
+        server.setExecutor(Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors())));
+        server.start();
+        System.out.println("Inventory app listening on 0.0.0.0:" + port);
+    }
+    private static void serveStatic(HttpExchange exchange) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod()) && !"HEAD".equals(exchange.getRequestMethod())) {
+            exchange.sendResponseHeaders(405, -1); exchange.close(); return;
+        }
+        String requestPath = exchange.getRequestURI().getPath();
+        if (requestPath.equals("/")) requestPath = "/index.html";
+        if (requestPath.contains("..") || requestPath.indexOf('\\') >= 0) { sendText(exchange, 400, "Bad request"); return; }
+        String fileName = requestPath.substring(1);
+        String type = TYPES.entrySet().stream().filter(e -> fileName.endsWith(e.getKey())).map(Map.Entry::getValue).findFirst().orElse(null);
+        if (type == null) { sendText(exchange, 404, "Not found"); return; }
+        try (var in = Main.class.getResourceAsStream("/public/" + fileName)) {
+            if (in == null) { sendText(exchange, 404, "Not found"); return; }
+            byte[] body = in.readAllBytes();
+            exchange.getResponseHeaders().set("Content-Type", type);
+            exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+            exchange.sendResponseHeaders(200, "HEAD".equals(exchange.getRequestMethod()) ? -1 : body.length);
+            if (!"HEAD".equals(exchange.getRequestMethod())) exchange.getResponseBody().write(body);
+            exchange.close();
+        }
+    }
+    private static void sendText(HttpExchange exchange, int status, String message) throws IOException {
+        byte[] bytes = message.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        exchange.sendResponseHeaders(status, bytes.length); exchange.getResponseBody().write(bytes); exchange.close();
+    }
+    private static String envOrDefault(String key, String fallback) { String value = System.getenv(key); return value == null || value.isBlank() ? fallback : value; }
+}
